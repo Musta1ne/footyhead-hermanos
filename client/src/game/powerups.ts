@@ -12,9 +12,10 @@ export type ActiveEffect = { type: PowerupType; target: 1 | 2; remainingTicks: n
 export const POWERUP_RULES = {
   spawnTicks: 8 * 60,
   lifeTicks: 13 * 60,
-  effectTicks: 5 * 60,
+  effectTicks: 10 * 60,
+  iceEffectTicks: 5 * 60,
   maxVisible: 3,
-  radius: 18,
+  radius: 36,
   speedUp: 1.4,
   speedDown: 0.6,
   jumpUp: 1.3,
@@ -54,6 +55,10 @@ export function effectGroup(type: PowerupType): EffectGroup {
   if (type.startsWith("goal")) return "goal";
   if (type === "grow" || type === "shrink") return "size";
   return "leg";
+}
+
+export function effectDurationTicks(type: PowerupType): number {
+  return effectGroup(type) === "ice" ? POWERUP_RULES.iceEffectTicks : POWERUP_RULES.effectTicks;
 }
 
 export function seedFromRoom(pin: string): number {

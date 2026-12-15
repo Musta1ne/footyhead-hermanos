@@ -1,7 +1,7 @@
 import Matter from "matter-js";
 import { ARENA_SLOPES, PITCH_FLOOR_Y, REFERENCE_VISUALS, VISUAL_SCALE } from "./visual-proportions";
 import type { MatchMode } from "./match-mode";
-import { POWERUP_RULES, POWERUP_TYPES, effectGroup, type ActiveEffect, type Powerup, type PowerupType } from "./powerups";
+import { POWERUP_RULES, POWERUP_TYPES, effectDurationTicks, effectGroup, type ActiveEffect, type Powerup, type PowerupType } from "./powerups";
 
 // Única definición de las reglas: anfitrión y predicción usan la misma física.
 export const RULES = {
@@ -257,7 +257,7 @@ export class Simulation {
       ? (collector === 1 ? 2 : 1) : collector;
     const group = effectGroup(type);
     this.effects = this.effects.filter(effect => effect.target !== target || effectGroup(effect.type) !== group);
-    this.effects.push({ type, target, remainingTicks: POWERUP_RULES.effectTicks });
+    this.effects.push({ type, target, remainingTicks: effectDurationTicks(type) });
     if (group === "size") this.resizePlayer(target - 1, type === "grow" ? POWERUP_RULES.grow : POWERUP_RULES.shrink);
     if (group === "goal") this.updateGoalRoofs();
     if (group === "ice") Body.setVelocity(this.players[target - 1], { x: 0, y: this.players[target - 1].velocity.y });
@@ -284,7 +284,7 @@ export class Simulation {
     if (this.powerups.length >= POWERUP_RULES.maxVisible) return;
     const radius = POWERUP_RULES.radius;
     const minX = radius + 5, maxX = 1024 - minX;
-    const minY = radius + 8, maxY = PITCH_FLOOR_Y - radius - 8;
+    const minY = radius + 8, maxY = PITCH_FLOOR_Y - radius - 24;
     for (let attempt = 0; attempt < 40; attempt++) {
       const x = minX + this.random() * (maxX - minX), y = minY + this.random() * (maxY - minY);
       const clear = (body: Matter.Body, distance: number) => Math.hypot(x - body.position.x, y - body.position.y) > distance;

@@ -5,7 +5,7 @@ import { Simulation, RULES, emptyInput, isInput, type Input, type Snapshot } fro
 import { controlKeyCode, getControlBindings, type ControlBindings } from "../control-bindings";
 import { VISUALS } from "../visual-proportions";
 import { isMatchMode, type MatchMode } from "../match-mode";
-import { POWERUP_DISPLAY, POWERUP_RULES, effectGroup, isPowerupType, seedFromRoom } from "../powerups";
+import { POWERUP_DISPLAY, POWERUP_RULES, effectDurationTicks, effectGroup, isPowerupType, seedFromRoom } from "../powerups";
 
 export class Game extends Scene {
   private pin = "";
@@ -267,11 +267,11 @@ export class Game extends Scene {
     for (const item of this.sim.powerups) {
       if (this.powerupSprites.has(item.id)) continue;
       const display = POWERUP_DISPLAY[item.type];
-      const star = this.add.star(item.x, item.y, 14, 12, POWERUP_RULES.radius,
+      const star = this.add.star(item.x, item.y, 14, POWERUP_RULES.radius * 2 / 3, POWERUP_RULES.radius,
         display.beneficial ? 0x328e37 : 0xb8312b).setStrokeStyle(2, 0xf5f2d9);
-      const icon = this.add.text(item.x, item.y, display.icon, { fontFamily: ARCADE_FONT, fontSize: 17,
+      const icon = this.add.text(item.x, item.y, display.icon, { fontFamily: ARCADE_FONT, fontSize: 24,
         color: "#fffbea", stroke: "#1d261b", strokeThickness: 3 }).setOrigin(0.5);
-      const label = this.add.text(item.x, item.y + 24, display.label, { fontFamily: ARCADE_FONT, fontSize: 11,
+      const label = this.add.text(item.x, item.y + POWERUP_RULES.radius + 6, display.label, { fontFamily: ARCADE_FONT, fontSize: 11,
         color: "#fffbea", backgroundColor: "#1b3028", padding: { x: 3, y: 1 } }).setOrigin(0.5, 0);
       this.powerupSprites.set(item.id, { star, icon, label });
     }
@@ -321,7 +321,7 @@ function isSnapshot(value: unknown): value is Snapshot {
     && Number.isSafeInteger(item.remainingTicks) && item.remainingTicks > 0 && item.remainingTicks <= POWERUP_RULES.lifeTicks;
   const effect = (item: Snapshot["effects"][number]) => !!item && isPowerupType(item.type)
     && (item.target === 1 || item.target === 2) && Number.isSafeInteger(item.remainingTicks)
-    && item.remainingTicks > 0 && item.remainingTicks <= POWERUP_RULES.effectTicks;
+    && item.remainingTicks > 0 && item.remainingTicks <= effectDurationTicks(item.type);
   return Number.isSafeInteger(v.tick) && v.tick >= 0 && Number.isSafeInteger(v.round) && Number.isSafeInteger(v.pause)
     && Number.isSafeInteger(v.match) && v.match >= 0
     && isMatchMode(v.mode) && (v.winner === null || v.winner === 1 || v.winner === 2)

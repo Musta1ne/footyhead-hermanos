@@ -2,7 +2,34 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import Matter from "../client/node_modules/matter-js/build/matter.js";
 import { Simulation, RULES, emptyInput } from "../client/src/game/simulation";
-import { POWERUP_RULES } from "../client/src/game/powerups";
+import { POWERUP_RULES, POWERUP_TYPES } from "../client/src/game/powerups";
+
+test("los powerups duplican su radio y duran diez segundos salvo congelar", () => {
+  assert.equal(POWERUP_RULES.radius, 36);
+  const sim = new Simulation("practice");
+  try {
+    for (const type of POWERUP_TYPES) {
+      sim.grantPowerup(type, 1);
+      assert.equal(sim.effects.at(-1)?.remainingTicks,
+        type === "ice-opponent" || type === "ice-self" ? 5 * 60 : 10 * 60, type);
+    }
+  } finally { sim.destroy(); }
+});
+
+test("la pelota recoge un powerup dentro del radio ampliado", () => {
+  const sim = new Simulation("practice");
+  try {
+    const state = sim.snapshot();
+    state.ball = { ...state.ball, x: 512, y: 300, vx: 0, vy: 0 };
+    state.lastTouch = 1;
+    state.powerups = [{ id: 1, type: "speed-up", x: 512 + RULES.ballRadius + 27,
+      y: 300, remainingTicks: POWERUP_RULES.lifeTicks }];
+    sim.restore(state);
+    sim.step(emptyInput(), emptyInput());
+    assert.equal(sim.powerups.length, 0);
+    assert.equal(sim.effects[0]?.type, "speed-up");
+  } finally { sim.destroy(); }
+});
 
 test("aparece cada ocho segundos, vence a los trece y se repone inmediatamente", () => {
   const sim = new Simulation("practice", 12345);
