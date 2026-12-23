@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="240" height="288" viewBox="0 0 80 96">
+  <defs>
+    <linearGradient id="metal">
+      <stop stop-color="#9ab1c9"/>
+      <stop offset=".2" stop-color="white"/>
+      <stop offset=".66" stop-color="#effaff"/>
+      <stop offset="1" stop-color="#9ab1c9"/>
+    </linearGradient>
+    <g id="coil" fill="none" stroke-linecap="round">
+      <path d="M7 0C7 13 73 13 73 0S7-12 7 0" stroke="#0d1624" stroke-width="12"/>
+      <path d="M7 0C7 13 73 13 73 0S7-12 7 0" stroke="url(#metal)" stroke-width="6"/>
+    </g>
+  </defs>
+  <path d="M8 16v64m64 0V16" stroke="#0d1624" stroke-width="9"/>
+  <path d="M8 16v64m64 0V16" stroke="#98acc0" stroke-width="4"/>
+  <use xlink:href="#coil" y="80"/>
+  <use xlink:href="#coil" y="64"/>
+  <use xlink:href="#coil" y="48"/>
+  <use xlink:href="#coil" y="32"/>
+  <use xlink:href="#coil" y="16"/>
+</svg>

@@ -173,3 +173,11 @@ pendientes superiores la hagan rebotar hacia la cancha.
 Ejecutar `npm test` y `npm run build` antes de publicar. La equivalencia de
 sensaciones con el original requiere comparacion jugando; las capturas no
 permiten medir tiempos ni fuerzas exactas.
+
+## Powerups amarillos
+
+La [referencia de Sports Heads](https://www.miniplay.com/game/sports-heads-football-championship) corre a 30 FPS. Los tiempos de `PUHandler.Update` se duplican para la simulación a 60 Hz. Todos los efectos terminan con el gol.
+
+- El radio cambia al 150 % o al 50 % durante 800 pasos. El coeficiente de restitución cambia a 0,3 o 0,9 durante 400 pasos. Cada par se reemplaza independientemente del último toque. Se corrige el cruce de temporizadores de Small Ball y Bouncy Ball de la referencia.
+- Caen tres bombas en los cuadros 1, 40 y 80 de la referencia. Al tocar el piso, inmovilizan a cualquier jugador a menos de 64 píxeles del impacto hasta que termina el efecto común de 1400 pasos.
+- Durante 2000 pasos el invasor corre hacia destinos aleatorios y salta. Puede desviar la pelota sin cambiar el último toque. Su movimiento se adapta a la gravedad y a los contactos de Matter.

@@ -1,7 +1,7 @@
 import Matter from "matter-js";
 import { ARENA_SLOPES, PITCH_FLOOR_Y, REFERENCE_VISUALS, VISUAL_SCALE } from "./visual-proportions";
 import type { MatchMode } from "./match-mode";
-import { POWERUP_RULES, POWERUP_TYPES, effectDurationTicks, effectGroup, type ActiveEffect, type Powerup, type PowerupType } from "./powerups";
+import { isFieldEffect, POWERUP_RULES, POWERUP_TYPES, effectDurationTicks, effectGroup, type ActiveEffect, type Powerup, type PowerupType } from "./powerups";
 
 // Única definición de las reglas: anfitrión y predicción usan la misma física.
 export const RULES = {
@@ -40,6 +40,8 @@ export type Snapshot = {
   inputs: [Input, Input]; kicks: [number, number]; feet: [FootState, FootState];
   boots: [BodyState, BodyState]; ballRotation: number; ballRollMs: number;
   roofSlide: [boolean, boolean];
+  bombXs: number[]; bombed: [boolean, boolean];
+  streaker: BodyState | null; streakerGoal: number;
   powerups: Powerup[]; effects: ActiveEffect[]; lastTouch: Team | null;
   spawnClock: number; nextPowerupId: number; randomState: number; playerScales: [number, number];
 };
@@ -116,6 +118,70 @@ export class Simulation {
   roofSlide: [boolean, boolean] = [false, false];
   powerups: Powerup[] = [];
   effects: ActiveEffect[] = [];
+  bombXs: number[] = [];
+  bombed: [boolean, boolean] = [false, false];
+  streaker: Matter.Body | null = null;
+  streakerGoal = 512;
+
+  get ballRadius() {
+    const size = this.effects.find(e => effectGroup(e.type) === "ball-size")?.type;
+    return RULES.ballRadius * (size === "big-ball" ? 1.5 : size === "small-ball" ? 0.5 : 1);
+  }
+
+  get bounce() {
+    return this.effects.find(e => effectGroup(e.type) === "bounce")?.type;
+  }
+
+  private setStreaker(active: boolean) {
+    if (active && !this.streaker) {
+      this.streaker = Bodies.circle(512, 300 * VISUAL_SCALE, 20 * VISUAL_SCALE, {
+        inertia: Infinity, mass: 20, frictionAir: 0, friction: 0, collisionFilter: { category: COLLISION.head },
+      });
+      Composite.add(this.engine.world, this.streaker);
+      this.streakerGoal = 512;
+    } else if (!active && this.streaker) {
+      Composite.remove(this.engine.world, this.streaker);
+      this.streaker = null;
+    }
+  }
+
+  get bombs() {
+    const effect = this.effects.find(e => e.type === "bombs");
+    if (!effect) return [];
+    const elapsed = effectDurationTicks("bombs") - effect.remainingTicks;
+    return this.bombXs.map((x, i) => {
+      // Spawns on frames 1, 40 and 80. The 65th update reaches the turf.
+      const age = elapsed - [0, 78, 158][i];
+      const frame = Math.max(0, 1 + age / 2);
+      const y = age >= 128 ? PITCH_FLOOR_Y : (50 + 0.1 * frame * (frame + 1)) * PITCH_FLOOR_Y / 470;
+      return { x, y, age, blastAge: age - 128 };
+    }).filter(b => b.age >= 0 && b.blastAge < 24);
+  }
+
+  private updateField() {
+    const runner = this.streaker;
+    if (runner) {
+      if (Math.abs(runner.position.x - this.streakerGoal) < 12) this.streakerGoal = (100 + this.random() * 600) * VISUAL_SCALE;
+      Body.setVelocity(runner, {
+        x: Math.sign(this.streakerGoal - runner.position.x) * 2,
+        y: runner.position.y >= PITCH_FLOOR_Y - 32 ? -6 : runner.velocity.y,
+      });
+    }
+    for (const bomb of this.bombs) {
+      if (bomb.blastAge !== 0) continue;
+      this.players.forEach(({ position }, i) => {
+        if (Math.hypot(position.x - bomb.x, position.y - bomb.y) < 50 * VISUAL_SCALE) {
+          this.bombed[i] = true;
+          this.feet[i].tapTicks = 0;
+        }
+      });
+    }
+  }
+
+  private clearBombs() {
+    this.bombXs = [];
+    this.bombed = [false, false];
+  }
   lastTouch: Team | null = null;
   spawnClock = 0;
   nextPowerupId = 1;
@@ -149,7 +215,7 @@ export class Simulation {
     const type = this.effectFor(team, "jump");
     return RULES.jump * (type === "jump-up" ? POWERUP_RULES.jumpUp : type === "jump-down" ? POWERUP_RULES.jumpDown : 1);
   }
-  private frozen(team: Team) { return this.effectFor(team, "ice") !== undefined; }
+  private frozen(team: Team) { return this.bombed[team - 1] || this.effectFor(team, "ice") !== undefined; }
   private cannotKick(team: Team) { return this.frozen(team) || this.effectFor(team, "leg") !== undefined; }
 
   private resolveTimedWinner() {
@@ -226,6 +292,8 @@ export class Simulation {
   private clearPowerupsAndEffects() {
     this.powerups = [];
     this.effects = [];
+    this.setStreaker(false);
+    this.clearBombs();
     this.lastTouch = null;
     this.spawnClock = 0;
     this.players.forEach((_, i) => this.resizePlayer(i, 1));
@@ -256,7 +324,10 @@ export class Simulation {
     const target: Team = type === "ice-opponent" || type === "leg-opponent" || type.startsWith("goal-")
       ? (collector === 1 ? 2 : 1) : collector;
     const group = effectGroup(type);
-    this.effects = this.effects.filter(effect => effect.target !== target || effectGroup(effect.type) !== group);
+    const shared = isFieldEffect(group);
+    this.effects = this.effects.filter(effect => effectGroup(effect.type) !== group || (!shared && effect.target !== target));
+    if (type === "streaker") this.setStreaker(true);
+    if (type === "bombs") this.bombXs = Array.from({ length: 3 }, () => (20 + 760 * this.random()) * VISUAL_SCALE);
     this.effects.push({ type, target, remainingTicks: effectDurationTicks(type) });
     if (group === "size") this.resizePlayer(target - 1, type === "grow" ? POWERUP_RULES.grow : POWERUP_RULES.shrink);
     if (group === "goal") this.updateGoalRoofs();
@@ -268,6 +339,8 @@ export class Simulation {
     const expired = this.effects.filter(effect => effect.remainingTicks <= 1);
     this.effects = this.effects.filter(effect => effect.remainingTicks > 1).map(effect => ({ ...effect, remainingTicks: effect.remainingTicks - 1 }));
     for (const effect of expired) {
+      if (effect.type === "bombs") this.clearBombs();
+      if (effect.type === "streaker") this.setStreaker(false);
       if (effectGroup(effect.type) === "size") this.resizePlayer(effect.target - 1, 1);
       if (effectGroup(effect.type) === "goal") this.updateGoalRoofs();
     }
@@ -297,7 +370,7 @@ export class Simulation {
         || !insideArena
         || (x > 365 && x < 659 && y > 175 && y < 245)
         || (x > 430 && x < 594 && y < 65)
-        || !clear(this.ball, radius + RULES.ballRadius + 5)
+        || !clear(this.ball, radius + this.ballRadius + 5)
         || this.players.some((body, i) => !clear(body, radius + RULES.playerRadius * this.playerScales[i] + 5))
         || this.boots.some((body, i) => !clear(body, radius + Math.hypot(RULES.bootWidth, RULES.bootHeight) * this.playerScales[i] / 2 + 5))
         || this.powerups.some(item => Math.hypot(x - item.x, y - item.y) < radius * 2 + 5)) continue;
@@ -320,7 +393,7 @@ export class Simulation {
 
   private collectPowerups() {
     if (this.lastTouch === null) return;
-    const radius = RULES.ballRadius + POWERUP_RULES.radius;
+    const radius = this.ballRadius + POWERUP_RULES.radius;
     const remaining: Powerup[] = [];
     for (const item of this.powerups) {
       if (Math.hypot(this.ball.position.x - item.x, this.ball.position.y - item.y) <= radius) this.grantPowerup(item.type, this.lastTouch);
@@ -342,6 +415,7 @@ export class Simulation {
       if (this.pause === 0 && !this.finished) this.serve();
       return;
     }
+    this.updateField();
     next.forEach((input, i) => {
       const player = this.players[i];
       const team: Team = i === 0 ? 1 : 2;
@@ -353,7 +427,7 @@ export class Simulation {
       vx = Math.max(-speed, Math.min(speed, vx));
       if (Math.abs(vx) < 0.03) vx = 0;
       Body.setVelocity(player, { x: vx, y: player.velocity.y });
-      if ((input.jump > this.inputs[i].jump || input.jumpHeld) && this.supported(player)) {
+      if (!this.bombed[i] && (input.jump > this.inputs[i].jump || input.jumpHeld) && this.supported(player)) {
         const jump = this.playerJump(team);
         Body.setVelocity(player, { x: player.velocity.x, y: jump });
         // Launch the attached finite-mass boot with the same delta-V. The
@@ -397,6 +471,9 @@ export class Simulation {
         Body.applyForce(player, player.position, { x: 0, y: player.mass * (RULES.playerGravity - RULES.ballGravity) / RULES.stepMs ** 2 });
         this.moveBoot(i, !this.cannotKick(i === 0 ? 1 : 2) && (next[i].kickHeld || this.feet[i].tapTicks > 0));
       });
+      if (this.streaker) Body.applyForce(this.streaker, this.streaker.position, {
+        x: 0, y: this.streaker.mass * (RULES.playerGravity - RULES.ballGravity) / RULES.stepMs ** 2,
+      });
       this.limitBallSpeed();
       Engine.update(this.engine, RULES.stepMs / RULES.substeps);
       this.players.forEach((player, i) => {
@@ -405,7 +482,7 @@ export class Simulation {
         Body.setVelocity(player, { x: 0, y: player.velocity.y });
       });
       this.limitBallSpeed();
-      this.ballRotation = (this.ballRotation + this.ball.velocity.x / RULES.ballRadius / RULES.substeps) % (Math.PI * 2);
+      this.ballRotation = (this.ballRotation + this.ball.velocity.x / this.ballRadius / RULES.substeps) % (Math.PI * 2);
       this.stepBall();
     }
     this.players.forEach((player, i) => {
@@ -489,8 +566,10 @@ export class Simulation {
   }
 
   private stepBall() {
-    const dt = 1 / RULES.substeps, radius = RULES.ballRadius;
+    const dt = 1 / RULES.substeps, radius = this.ballRadius;
     let { x, y } = this.ball.position;
+    const bounce = this.bounce;
+    const restitutionFor = (base: number) => bounce === "dull-ball" ? 0.3 : bounce === "bouncy-ball" ? 0.9 : base;
     const previous = { x, y };
     const damping = RULES.ballDamping ** dt;
     let vx = this.ball.velocity.x * damping;
@@ -500,7 +579,7 @@ export class Simulation {
       x += nx * (depth + 0.000001); y += ny * (depth + 0.000001);
       const relative = (vx - ux) * nx + (vy - uy) * ny;
       if (relative < 0) {
-        const impulse = -(1 + restitution) * relative;
+        const impulse = -(1 + restitutionFor(restitution)) * relative;
         vx += impulse * nx; vy += impulse * ny;
       }
     };
@@ -521,7 +600,7 @@ export class Simulation {
       if (relative >= 0) return;
       const leverNormal = lever.x * ny - lever.y * nx;
       const denominator = 1 + boot.inverseMass + leverNormal * leverNormal * boot.inverseInertia;
-      const impulse = -(1 + RULES.bootRestitution) * relative / denominator;
+      const impulse = -(1 + restitutionFor(RULES.bootRestitution)) * relative / denominator;
       vx += impulse * nx; vy += impulse * ny;
       Body.setVelocity(boot, {
         x: boot.velocity.x - impulse * nx * boot.inverseMass,
@@ -539,6 +618,13 @@ export class Simulation {
       const ny = distance > 0 ? dy / distance : 0;
       contact(nx, ny, overlap, RULES.headRestitution, player.velocity.x, player.velocity.y);
     });
+    if (this.streaker) {
+      const { position, velocity } = this.streaker;
+      const dx = x - position.x, dy = y - position.y, distance = Math.hypot(dx, dy);
+      const overlap = radius + 20 * VISUAL_SCALE - distance;
+      if (overlap > 0) contact(distance ? dx / distance : 0, distance ? dy / distance : -1,
+        overlap, RULES.headRestitution, velocity.x, velocity.y);
+    }
     // Las barras conservan su inclinación visual: círculo contra caja en su espacio local.
     for (const [index, cx, angle] of [[0, RULES.goalWidth / 2, 0.05], [1, 1024 - RULES.goalWidth / 2, -0.05]]) {
       const goalTop = this.goalTop(index === 0 ? 1 : 2);
@@ -598,6 +684,8 @@ export class Simulation {
       inputs: [{ ...this.inputs[0] }, { ...this.inputs[1] }], kicks: [...this.kicks],
       feet: [{ ...this.feet[0] }, { ...this.feet[1] }], boots: [body(this.boots[0]), body(this.boots[1])],
       ballRotation: this.ballRotation, ballRollMs: this.ballRollMs, roofSlide: [...this.roofSlide],
+      bombXs: [...this.bombXs], bombed: [...this.bombed],
+      streaker: this.streaker && body(this.streaker), streakerGoal: this.streakerGoal,
       powerups: this.powerups.map(item => ({ ...item })), effects: this.effects.map(effect => ({ ...effect })),
       lastTouch: this.lastTouch, spawnClock: this.spawnClock, nextPowerupId: this.nextPowerupId,
       randomState: this.randomState, playerScales: [...this.playerScales] };
@@ -618,6 +706,11 @@ export class Simulation {
     this.ballRotation = state.ballRotation;
     this.ballRollMs = state.ballRollMs;
     this.roofSlide = [...state.roofSlide];
+    this.bombXs = [...state.bombXs];
+    this.bombed = [...state.bombed];
+    this.setStreaker(!!state.streaker);
+    if (this.streaker && state.streaker) body(this.streaker, state.streaker);
+    this.streakerGoal = state.streakerGoal;
     this.powerups = state.powerups.map(item => ({ ...item }));
     this.effects = state.effects.map(effect => ({ ...effect }));
     this.lastTouch = state.lastTouch;

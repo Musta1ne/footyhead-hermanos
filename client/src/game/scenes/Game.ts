@@ -16,10 +16,13 @@ export class Game extends Scene {
   private bindings: ControlBindings;
   private heads: Phaser.GameObjects.Image[];
   private boots: Phaser.GameObjects.Image[];
+  private runner: Phaser.GameObjects.Image;
+  private bombs: Phaser.GameObjects.Image[];
+  private blasts: Phaser.GameObjects.Graphics;
   private ball: Phaser.GameObjects.Image;
   private goals: [Phaser.GameObjects.Graphics, Phaser.GameObjects.Graphics];
   private drawnGoalScales: [number, number] = [1, 1];
-  private powerupSprites = new Map<number, { star: Phaser.GameObjects.Star; icon: Phaser.GameObjects.Text; label: Phaser.GameObjects.Text }>();
+  private powerupSprites = new Map<number, { icon: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text }>();
   private effectBadges = new Map<string, Phaser.GameObjects.Text>();
   private scoreText: Phaser.GameObjects.Text;
   private cornerScores: Phaser.GameObjects.Text[];
@@ -63,6 +66,9 @@ export class Game extends Scene {
     };
     drawStadium(this, this.mode);
     this.goals = [drawGoal(this, false), drawGoal(this, true)];
+    this.runner = this.add.image(0, 0, "streaker-sprite").setDisplaySize(59, 59).setVisible(false);
+    this.bombs = Array.from({ length: 3 }, () => this.add.image(0, 0, "bombs-sprite").setDisplaySize(40, 40).setVisible(false));
+    this.blasts = this.add.graphics();
     this.heads = [1, 2].map(team => this.add.image(0, 0, `sprite-${team}`).setDisplaySize(VISUALS.player.width, VISUALS.player.height).setFlipX(team === 2));
     this.boots = [1, 2].map(team => this.add.image(0, 0, `boot-${team}`).setDisplaySize(VISUALS.boot.width, VISUALS.boot.height));
     this.ball = this.add.image(512, RULES.serveY, "football").setDisplaySize(VISUALS.ball.width, VISUALS.ball.height);
@@ -242,7 +248,11 @@ export class Game extends Scene {
       this.corrections[i].x *= decay; this.corrections[i].y *= decay;
       const sprite = i === 2 ? this.ball : this.heads[i];
       sprite.setPosition(body.position.x + this.corrections[i].x, body.position.y + this.corrections[i].y);
-      if (i === 2) sprite.setRotation(this.sim.ballRotation);
+      if (i === 2) {
+        const diameter = this.sim.ballRadius * 2;
+        sprite.setRotation(this.sim.ballRotation).setDisplaySize(diameter, diameter);
+        sprite.setTint(this.sim.bounce === "bouncy-ball" ? 0xdd58ff : this.sim.bounce === "dull-ball" ? 0xaaaaaa : 0xffffff);
+      }
       else sprite.setDisplaySize(VISUALS.player.width * this.sim.playerScales[i], VISUALS.player.height * this.sim.playerScales[i]);
     });
     this.boots.forEach((boot, i) => {
@@ -258,30 +268,47 @@ export class Game extends Scene {
   }
 
   private renderPowerups() {
+    const runner = this.sim.streaker;
+    this.runner.setVisible(!!runner);
+    if (runner) this.runner.setPosition(runner.position.x, runner.position.y).setFlipX(runner.velocity.x < 0);
+    this.heads.forEach((head, i) => head.setTint(this.sim.bombed[i] ? 0x746780 : 0xffffff));
+    this.blasts.clear();
+    const falling = this.sim.bombs;
+    this.bombs.forEach((sprite, i) => {
+      const bomb = falling[i];
+      sprite.setVisible(!!bomb && bomb.blastAge < 0);
+      if (!bomb) return;
+      if (bomb.blastAge < 0) {
+        sprite.setPosition(bomb.x, bomb.y - 16).setRotation(Math.sin(bomb.age / 8) * 0.3);
+      } else {
+        const t = bomb.blastAge / 24;
+        this.blasts.fillStyle(0xff6226, 0.8 * (1 - t)).fillCircle(bomb.x, bomb.y, 64);
+        this.blasts.lineStyle(9, 0xffec77, 1 - t).strokeCircle(bomb.x, bomb.y, 12 + 52 * t);
+      }
+    });
     const visibleIds = new Set(this.sim.powerups.map(item => item.id));
     for (const [id, sprite] of this.powerupSprites) {
       if (visibleIds.has(id)) continue;
-      sprite.star.destroy(); sprite.icon.destroy(); sprite.label.destroy();
+      sprite.icon.destroy(); sprite.label.destroy();
       this.powerupSprites.delete(id);
     }
     for (const item of this.sim.powerups) {
       if (this.powerupSprites.has(item.id)) continue;
       const display = POWERUP_DISPLAY[item.type];
-      const star = this.add.star(item.x, item.y, 14, POWERUP_RULES.radius * 2 / 3, POWERUP_RULES.radius,
-        display.beneficial ? 0x328e37 : 0xb8312b).setStrokeStyle(2, 0xf5f2d9);
-      const icon = this.add.text(item.x, item.y, display.icon, { fontFamily: ARCADE_FONT, fontSize: 24,
-        color: "#fffbea", stroke: "#1d261b", strokeThickness: 3 }).setOrigin(0.5);
+      const diameter = 2 * POWERUP_RULES.radius;
+      const icon = this.add.image(item.x, item.y, `powerup-${item.type}`).setDisplaySize(diameter, diameter);
       const label = this.add.text(item.x, item.y + POWERUP_RULES.radius + 6, display.label, { fontFamily: ARCADE_FONT, fontSize: 11,
         color: "#fffbea", backgroundColor: "#1b3028", padding: { x: 3, y: 1 } }).setOrigin(0.5, 0);
-      this.powerupSprites.set(item.id, { star, icon, label });
+      this.powerupSprites.set(item.id, { icon, label });
     }
     const active = new Set<string>();
     const order = [0, 0];
+    let fieldSlot = 0;
     for (const effect of this.sim.effects) {
       const key = `${effect.target}:${effectGroup(effect.type)}`;
       active.add(key);
       const display = POWERUP_DISPLAY[effect.type];
-      const activeColor = (display.activeHarmful ?? !display.beneficial) ? "#a02b27" : "#287537";
+      const activeColor = display.beneficial === null ? "#886007" : (display.activeHarmful ?? !display.beneficial) ? "#a02b27" : "#287537";
       let badge = this.effectBadges.get(key);
       if (!badge) {
         badge = this.add.text(0, 0, "", { fontFamily: ARCADE_FONT, fontSize: 13,
@@ -290,6 +317,11 @@ export class Game extends Scene {
         this.effectBadges.set(key, badge);
       }
       badge.setBackgroundColor(activeColor);
+      badge.setText(`${display.activeLabel ?? display.label} ${Math.ceil(effect.remainingTicks / 60)}s`);
+      if (display.beneficial === null) {
+        badge.setPosition(512, 64 + fieldSlot++ * 24);
+        continue;
+      }
       const i = effect.target - 1;
       const slot = order[i]++;
       const isGoal = effectGroup(effect.type) === "goal";
@@ -297,7 +329,6 @@ export class Game extends Scene {
         : this.sim.players[i].position.x;
       const y = isGoal ? this.sim.goalTop(effect.target) - 28 - slot * 24
         : this.sim.players[i].position.y - RULES.playerRadius * this.sim.playerScales[i] - 22 - slot * 24;
-      badge.setText(`${display.icon} ${display.activeLabel ?? display.label} ${Math.ceil(effect.remainingTicks / 60)}s`);
       badge.setPosition(Math.max(70, Math.min(954, x)), Math.max(46, y));
     }
     for (const [key, badge] of this.effectBadges) {
@@ -335,7 +366,11 @@ function isSnapshot(value: unknown): value is Snapshot {
     && Array.isArray(v.inputs) && v.inputs.length === 2 && v.inputs.every(isInput)
     && Array.isArray(v.players) && v.players.length === 2 && v.players.every(body) && body(v.ball)
     && Array.isArray(v.powerups) && v.powerups.length <= POWERUP_RULES.maxVisible && v.powerups.every(powerup)
-    && Array.isArray(v.effects) && v.effects.length <= 12 && v.effects.every(effect)
+    && Array.isArray(v.effects) && v.effects.length <= 16 && v.effects.every(effect)
+    && Array.isArray(v.bombed) && v.bombed.length === 2 && v.bombed.every(b => typeof b === "boolean")
+    && Array.isArray(v.bombXs) && v.bombXs.length === (v.effects.some(e => e.type === "bombs") ? 3 : 0)
+    && v.bombXs.every(x => Number.isFinite(x) && x >= 0 && x <= 1024)
+    && Number.isFinite(v.streakerGoal) && (v.effects.some(e => e.type === "streaker") ? body(v.streaker) : v.streaker === null)
     && (v.lastTouch === null || v.lastTouch === 1 || v.lastTouch === 2)
     && Number.isSafeInteger(v.spawnClock) && v.spawnClock >= 0 && v.spawnClock < POWERUP_RULES.spawnTicks
     && Number.isSafeInteger(v.nextPowerupId) && v.nextPowerupId > 0

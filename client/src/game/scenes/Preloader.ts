@@ -1,6 +1,7 @@
 import { Scene } from "phaser";
 import { EventBus } from "../EventBus";
 import type { MatchMode } from "../match-mode";
+import { POWERUP_TYPES } from "../powerups";
 
 export class Preloader extends Scene {
   gamePin: { pin: string };
@@ -34,6 +35,11 @@ export class Preloader extends Scene {
     this.load.image("boot-2", "/images/22.png");
     this.load.image("sprite-1", "/images/100.png");
     this.load.image("sprite-2", "/images/101.png");
+    this.load.image("bombs-sprite", "powerups/bombs-sprite.png");
+    this.load.image("streaker-sprite", "powerups/streaker-sprite.png");
+    for (const type of POWERUP_TYPES) {
+      this.load.image(`powerup-${type}`, `powerups/${type}.png`);
+    }
 
     this.load.audio("ball-touch", "/sounds/5_KickSound.mp3");
     this.load.audio("jump", "/sounds/6_JumpSound.mp3");

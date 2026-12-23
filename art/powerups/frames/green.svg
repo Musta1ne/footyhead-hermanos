@@ -1,0 +1,21 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="288" height="288" viewBox="0 0 100 100">
+  <defs>
+    <polygon id="burst" points="50,2 56.34,10 64.83,4.35 68.39,13.91 78.21,11.17 78.64,21.36 88.83,21.79 86.09,31.61 95.65,35.17 90,43.66 98,50 90,56.34 95.65,64.83 86.09,68.39 88.83,78.21 78.64,78.64 78.21,88.83 68.39,86.09 64.83,95.65 56.34,90 50,98 43.66,90 35.17,95.65 31.61,86.09 21.79,88.83 21.36,78.64 11.17,78.21 13.91,68.39 4.35,64.83 10,56.34 2,50 10,43.66 4.35,35.17 13.91,31.61 11.17,21.79 21.36,21.36 21.79,11.17 31.61,13.91 35.17,4.35 43.66,10"/>
+    <linearGradient id="rim" x2="0.18" y2="1">
+      <stop stop-color="#cbffac"/>
+      <stop offset=".4" stop-color="#74f254"/>
+      <stop offset=".86" stop-color="#28bd40"/>
+      <stop offset="1" stop-color="#74f254"/>
+    </linearGradient>
+    <radialGradient id="core" cx=".5" cy=".46" r=".48">
+      <stop stop-color="#009c20"/>
+      <stop offset=".62" stop-color="#004925"/>
+      <stop offset="1" stop-color="#062f1c"/>
+    </radialGradient>
+  </defs>
+  <g stroke-linejoin="round">
+    <use xlink:href="#burst" fill="#062f1c" stroke="#062f1c" stroke-width="3.4"/>
+    <use xlink:href="#burst" fill="url(#core)" stroke="url(#rim)" stroke-width="2.3"/>
+    <use xlink:href="#burst" fill="none" stroke="#cbffac" stroke-width=".65" transform="translate(1 1) scale(.98)" opacity=".62"/>
+  </g>
+</svg>

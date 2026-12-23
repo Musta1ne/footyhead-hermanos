@@ -15,7 +15,7 @@ Objeto que aparece en la cancha y que la pelota recoge al tocarlo para activar u
 Jugador que tocó la pelota más recientemente y al que se atribuye un powerup recogido por ella.
 
 **Efecto de powerup**:
-Cambio temporal en un jugador o un arco provocado cuando la pelota recoge un powerup.
+Cambio temporal en un jugador, un arco, la pelota o la cancha provocado cuando la pelota recoge un powerup.
 
 **Sala**:
 Espacio privado y temporal con dos lugares: uno para el anfitrión y otro para el invitado. Una misma sala puede contener más de una partida si ambos aceptan una revancha.

@@ -4,14 +4,18 @@ import Matter from "../client/node_modules/matter-js/build/matter.js";
 import { Simulation, RULES, emptyInput } from "../client/src/game/simulation";
 import { POWERUP_RULES, POWERUP_TYPES } from "../client/src/game/powerups";
 
-test("los powerups duplican su radio y duran diez segundos salvo congelar", () => {
+test("radio y duración de cada powerup a 60 Hz", () => {
   assert.equal(POWERUP_RULES.radius, 36);
   const sim = new Simulation("practice");
   try {
+    const durations: Partial<Record<typeof POWERUP_TYPES[number], number>> = {
+      "ice-opponent": 300, "ice-self": 300, "big-ball": 800, "small-ball": 800,
+      "dull-ball": 400, "bouncy-ball": 400, bombs: 1400, streaker: 2000,
+    };
     for (const type of POWERUP_TYPES) {
       sim.grantPowerup(type, 1);
       assert.equal(sim.effects.at(-1)?.remainingTicks,
-        type === "ice-opponent" || type === "ice-self" ? 5 * 60 : 10 * 60, type);
+        durations[type] ?? 600, type);
     }
   } finally { sim.destroy(); }
 });
@@ -245,5 +249,85 @@ test("crecer ralentiza la patada y el invitado restaura tamaño y efecto sin div
     assert.deepEqual(guest.playerScales, host.playerScales);
     assert.ok(Math.abs(guest.players[0].position.x - host.players[0].position.x) < 0.1);
     assert.ok(Math.abs(guest.boots[0].position.x - host.boots[0].position.x) < 0.1);
+  } finally { host.destroy(); guest.destroy(); }
+});
+
+test("el tamaño y el pique son compartidos, se reemplazan por grupo y vencen por separado", () => {
+  const sim = new Simulation("practice");
+  try {
+    sim.grantPowerup("big-ball", 1);
+    assert.equal(sim.ballRadius, RULES.ballRadius * 1.5);
+    sim.grantPowerup("dull-ball", 1);
+    sim.grantPowerup("small-ball", 2);
+    sim.grantPowerup("bouncy-ball", 2);
+    assert.equal(sim.effects.length, 2);
+    assert.equal(sim.ballRadius, RULES.ballRadius / 2);
+    sim.effects[1].remainingTicks = 1;
+    sim.step(emptyInput(), emptyInput());
+    assert.equal(sim.bounce, undefined);
+    assert.equal(sim.ballRadius, RULES.ballRadius / 2);
+    sim.effects[0].remainingTicks = 1;
+    sim.step(emptyInput(), emptyInput());
+    assert.equal(sim.ballRadius, RULES.ballRadius);
+  } finally { sim.destroy(); }
+});
+
+test("la pelota cambia su radio de contacto y su velocidad de salida del piso", () => {
+  for (const bounce of ["dull-ball", "bouncy-ball"] as const) {
+    const sim = new Simulation("practice");
+    try {
+      sim.grantPowerup("big-ball", 1);
+      sim.grantPowerup(bounce, 2);
+      Matter.Body.setPosition(sim.ball, { x: 512, y: 590 - sim.ballRadius - 0.1 });
+      Matter.Body.setVelocity(sim.ball, { x: 0, y: 5 });
+      sim.step(emptyInput(), emptyInput());
+      assert.ok(sim.ball.position.y <= 590 - sim.ballRadius);
+      assert.ok(Math.abs(sim.ball.velocity.y + (bounce === "dull-ball" ? 1.5 : 4.5)) < 0.15);
+    } finally { sim.destroy(); }
+  }
+});
+
+test("las bombas solo inmovilizan dentro de la explosión y la instantánea conserva el impacto", () => {
+  const host = new Simulation("practice"), guest = new Simulation("practice");
+  try {
+    host.grantPowerup("bombs", 1);
+    assert.equal(host.bombXs.length, 3);
+    host.bombXs[0] = host.players[0].position.x;
+    host.effects[0].remainingTicks -= 128;
+    const press = { ...emptyInput(), kick: 1, jump: 1, direction: 1 as const };
+    host.step(press, press);
+    assert.deepEqual(host.bombed, [true, false]);
+    assert.equal(host.players[0].velocity.x, 0);
+    assert.equal(host.kicks[0], -100);
+    guest.restore(host.snapshot());
+    assert.deepEqual(guest.bombs, host.bombs);
+    assert.deepEqual(guest.bombed, host.bombed);
+    guest.effects[0].remainingTicks = 1;
+    guest.step(emptyInput(), emptyInput());
+    assert.deepEqual(guest.bombed, [false, false]);
+    assert.deepEqual(guest.bombXs, []);
+  } finally { host.destroy(); guest.destroy(); }
+});
+
+test("el invasor desvía la pelota sin robar el último toque y se sincroniza", () => {
+  const host = new Simulation("practice"), guest = new Simulation("practice");
+  try {
+    host.grantPowerup("streaker", 1);
+    host.lastTouch = 2;
+    Matter.Body.setPosition(host.ball, { x: 512, y: host.streaker!.position.y - 37 });
+    Matter.Body.setVelocity(host.ball, { x: 0, y: 4 });
+    host.step(emptyInput(), emptyInput());
+    assert.ok(host.ball.velocity.y < 0);
+    assert.equal(host.lastTouch, 2);
+    guest.restore(host.snapshot());
+    for (let i = 0; i < 90; i++) {
+      host.step(emptyInput(), emptyInput());
+      guest.step(emptyInput(), emptyInput());
+    }
+    assert.ok(Math.abs(guest.streaker!.position.y - host.streaker!.position.y) < 0.01);
+    assert.ok(Math.abs(guest.streaker!.position.x - host.streaker!.position.x) < 0.01);
+    guest.effects[0].remainingTicks = 1;
+    guest.step(emptyInput(), emptyInput());
+    assert.equal(guest.streaker, null);
   } finally { host.destroy(); guest.destroy(); }
 });
