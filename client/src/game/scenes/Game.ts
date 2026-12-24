@@ -1,11 +1,14 @@
 import Phaser, { Scene } from "phaser";
 import { Peer } from "../peer";
 import { ARCADE_FONT, drawGoal, drawStadium, renderGoal } from "./stadium";
-import { Simulation, RULES, emptyInput, isInput, type Input, type Snapshot } from "../simulation";
+import { Simulation, RULES, bootPose, emptyInput, isInput, type Input, type Snapshot } from "../simulation";
 import { controlKeyCode, getControlBindings, type ControlBindings } from "../control-bindings";
 import { VISUALS } from "../visual-proportions";
 import { isMatchMode, type MatchMode } from "../match-mode";
 import { POWERUP_DISPLAY, POWERUP_RULES, effectDurationTicks, effectGroup, isPowerupType, seedFromRoom } from "../powerups";
+
+// Hasta 200 ms a 60 Hz. Salto y patada llevan contadores acumulativos.
+const MAX_REPLAY_STEPS = 12;
 
 export class Game extends Scene {
   private pin = "";
@@ -16,14 +19,18 @@ export class Game extends Scene {
   private bindings: ControlBindings;
   private heads: Phaser.GameObjects.Image[];
   private boots: Phaser.GameObjects.Image[];
+  private iceCubes: Phaser.GameObjects.Image[];
   private runner: Phaser.GameObjects.Image;
   private bombs: Phaser.GameObjects.Image[];
   private blasts: Phaser.GameObjects.Graphics;
   private ball: Phaser.GameObjects.Image;
   private goals: [Phaser.GameObjects.Graphics, Phaser.GameObjects.Graphics];
   private drawnGoalScales: [number, number] = [1, 1];
-  private powerupSprites = new Map<number, { icon: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text }>();
-  private effectBadges = new Map<string, Phaser.GameObjects.Text>();
+  private powerupSprites = new Map<number, { icon: Phaser.GameObjects.Image; frame: Phaser.GameObjects.Image }>();
+  private effectBadges = new Map<string, Phaser.GameObjects.Image>();
+  private trail: Phaser.GameObjects.Graphics;
+  private trailPoints: { x: number; y: number; time: number }[] = [];
+  private lastSound = new Map<string, number>();
   private scoreText: Phaser.GameObjects.Text;
   private cornerScores: Phaser.GameObjects.Text[];
   private goalText: Phaser.GameObjects.Text;
@@ -41,6 +48,7 @@ export class Game extends Scene {
   private accumulator = 0;
   private started = false;
   private remoteHidden = false;
+  private queuedState?: Snapshot;
   private lastSnapshot = -1;
   private confirmedRound = 0;
   private confirmedScore = [0, 0];
@@ -71,6 +79,10 @@ export class Game extends Scene {
     this.blasts = this.add.graphics();
     this.heads = [1, 2].map(team => this.add.image(0, 0, `sprite-${team}`).setDisplaySize(VISUALS.player.width, VISUALS.player.height).setFlipX(team === 2));
     this.boots = [1, 2].map(team => this.add.image(0, 0, `boot-${team}`).setDisplaySize(VISUALS.boot.width, VISUALS.boot.height));
+    this.iceCubes = this.heads.map(() => this.add.image(0, 0, "ice-cube").setVisible(false));
+    this.lastSound.clear();
+    this.trailPoints = [];
+    this.trail = this.add.graphics();
     this.ball = this.add.image(512, RULES.serveY, "football").setDisplaySize(VISUALS.ball.width, VISUALS.ball.height);
     const scoreStyle = { fontFamily: ARCADE_FONT, fontSize: 60, color: "#245e27", stroke: "#fffbe7", strokeThickness: 5, shadow: { offsetX: 2, offsetY: 3, color: "#263b2a", blur: 4, fill: true } };
     this.scoreText = this.add.text(512, 207, "0 : 0", scoreStyle).setOrigin(0.5);
@@ -98,9 +110,14 @@ export class Game extends Scene {
       this.replayPanel.setVisible(false);
     });
     this.peer.onReady = () => {
+      this.playCue("whistle");
       this.status.setVisible(false);
       this.peer.send({ type: "visibility", hidden: document.hidden }, true);
       if (this.peer.host) {
+        // Only the host emits contacts. Replaying pending guest inputs must stay silent.
+        this.sim.onBallEvent = event => {
+          if (this.playCue(event)) this.peer.send({ type: "sound", event, match: this.sim.match }, true);
+        };
         this.started = true;
         this.peer.send({ type: "state", state: this.sim.snapshot() }, true);
       }
@@ -122,7 +139,21 @@ export class Game extends Scene {
     void this.peer.connect();
   }
 
+  private playCue(event: "bounce" | "kick" | "pickup" | "goal" | "whistle" | "crossbar") {
+    const now = this.time.now;
+    if (now - (this.lastSound.get(event) ?? -Infinity) < 85) return false;
+    this.lastSound.set(event, now);
+    const volume = { bounce: 0.38, kick: 0.62, pickup: 0.46, goal: 0.48, whistle: 0.29, crossbar: 0.55 };
+    this.sound.play(event, { volume: volume[event] });
+    return true;
+  }
+
   private receive(message: Record<string, unknown>) {
+    if (!this.peer.host && message.type === "sound" && message.match === this.sim.match) {
+      const event = message.event;
+      if (event === "bounce" || event === "kick" || event === "pickup" || event === "whistle" || event === "crossbar") this.playCue(event);
+      return;
+    }
     if (this.peer.host && message.type === "rematch" && Number.isSafeInteger(message.match)) {
       this.rematch(2, message.match as number);
     }
@@ -138,29 +169,39 @@ export class Game extends Scene {
       const state = message.state;
       if (state.tick <= this.lastSnapshot) return;
       this.lastSnapshot = state.tick;
-      const newMatch = state.match !== this.sim.match;
-      if (newMatch) this.resetMatchControls();
-      this.confirmedFinished = state.winner !== null;
-      const old = [...this.sim.players, this.sim.ball].map(body => ({ ...body.position }));
-      const reset = newMatch || state.round !== this.confirmedRound || !this.started
-        || (this.sim.pause > 0 && state.pause === 0)
-        || state.playerScales.some((scale, i) => scale !== this.sim.playerScales[i]);
-      if (state.round > this.confirmedRound) this.sound.play("die");
-      this.confirmedRound = state.round; this.confirmedScore = [...state.score];
-      // Volver al estado confirmado y repetir las teclas aún no recibidas por el anfitrión.
-      this.pending = this.pending.filter(input => input.seq > state.inputs[1].seq);
-      this.sim.restore(state);
-      for (const input of this.pending) this.sim.step(state.inputs[0], input);
-      [...this.sim.players, this.sim.ball].forEach((body, i) => {
-        const error = { x: old[i].x + this.corrections[i].x - body.position.x, y: old[i].y + this.corrections[i].y - body.position.y };
-        this.corrections[i] = reset || Math.hypot(error.x, error.y) > 160 ? { x: 0, y: 0 } : error;
-      });
-      this.started = true;
+      this.queuedState = state;
     }
+  }
+
+  // Una ráfaga puede traer varios estados completos antes del próximo dibujo.
+  private reconcile(state: Snapshot) {
+    const newMatch = state.match !== this.sim.match;
+    if (newMatch) this.resetMatchControls();
+    this.confirmedFinished = state.winner !== null;
+    const old = [...this.sim.players, this.sim.ball].map(body => ({ ...body.position }));
+    const reset = newMatch || state.round !== this.confirmedRound || !this.started
+      || (this.sim.pause > 0 && state.pause === 0)
+      || state.playerScales.some((scale, i) => scale !== this.sim.playerScales[i]);
+    if (state.round > this.confirmedRound) this.playCue("goal");
+    this.confirmedRound = state.round; this.confirmedScore = [...state.score];
+    // Volver al estado confirmado y repetir las teclas aún no recibidas por el anfitrión.
+    this.pending = this.pending.filter(input => input.seq > state.inputs[1].seq);
+    this.sim.restore(state);
+    for (const input of this.pending) this.sim.step(state.inputs[0], input);
+    [...this.sim.players, this.sim.ball].forEach((body, i) => {
+      const error = { x: old[i].x + this.corrections[i].x - body.position.x, y: old[i].y + this.corrections[i].y - body.position.y };
+      this.corrections[i] = reset || Math.hypot(error.x, error.y) > 160 ? { x: 0, y: 0 } : error;
+    });
+    this.started = true;
   }
 
   update(_time: number, delta: number) {
     if (!this.sim || !this.peer) return;
+    if (this.peer.ready && this.queuedState) {
+      const state = this.queuedState;
+      this.queuedState = undefined;
+      this.reconcile(state);
+    }
     const paused = document.hidden || this.remoteHidden;
     if (this.peer.ready && this.started) {
       const result = `Ganó el jugador ${this.sim.winner === 1 ? "izquierdo" : "derecho"}`;
@@ -197,14 +238,14 @@ export class Game extends Scene {
         if (performance.now() - this.remoteAt > RULES.inputTimeoutMs) this.releaseControls(this.remote);
         const before = this.sim.round;
         this.sim.step(this.local, this.remote);
-        if (this.sim.round > before) this.sound.play("die");
+        if (this.sim.round > before) this.playCue("goal");
         this.confirmedScore = [...this.sim.score];
         this.confirmedFinished = this.sim.finished;
         if (this.sim.finished || this.sim.tick % RULES.snapshotEveryTicks === 0) this.peer.send({ type: "state", state: this.sim.snapshot() }, this.sim.finished);
       } else {
         const input = { ...this.local };
         this.pending.push(input);
-        if (this.pending.length > 120) this.pending.shift();
+        if (this.pending.length > MAX_REPLAY_STEPS) this.pending.shift();
         this.peer.send({ type: "input", match: this.sim.match, input });
         this.sim.step(this.sim.inputs[0], input);
       }
@@ -215,6 +256,7 @@ export class Game extends Scene {
   }
 
   private resetMatchControls() {
+    this.playCue("whistle");
     this.releaseControls(this.local); this.releaseControls(this.remote);
     this.pending = []; this.accumulator = 0;
     this.input.keyboard?.resetKeys();
@@ -260,11 +302,48 @@ export class Game extends Scene {
       // sigue ese cuerpo en vez de reconstruir una pose limitada desde `lift`;
       // asi los contactos y el barrido se dibujan como los ve la simulacion.
       const body = this.sim.boots[i];
-      boot.setPosition(body.position.x, body.position.y);
-      boot.setRotation(body.angle);
+      const team = i === 0 ? 1 : 2;
+      const injured = this.sim.hasInjuredLeg(team);
+      const texture = injured ? "bandaged-foot" : `boot-${i + 1}`;
+      if (boot.texture.key !== texture) boot.setTexture(texture).setFlipX(injured && i === 1);
+      // El pie y la cabeza deben recibir la misma corrección de red.
+      boot.setPosition(body.position.x + this.corrections[i].x, body.position.y + this.corrections[i].y);
+      // The cast is drawn upright, while the original boots are drawn at an angle.
+      boot.setRotation(body.angle - (injured ? bootPose(team, 0).angle : 0));
       boot.setDisplaySize(VISUALS.boot.width * this.sim.playerScales[i], VISUALS.boot.height * this.sim.playerScales[i]);
+      const cube = this.iceCubes[i];
+      cube.setVisible(this.sim.isEncasedInIce(team));
+      if (cube.visible) {
+        const head = this.heads[i];
+        const size = head.displayHeight * 1.4;
+        cube.setPosition(head.x + size * 0.03, head.y + size * 0.04).setDisplaySize(size, size);
+      }
     });
+    this.renderTrail();
     this.renderPowerups();
+  }
+
+  private renderTrail() {
+    this.trail.clear();
+    const { x, y } = this.ball;
+    const now = this.time.now;
+    const points = this.trailPoints;
+    const last = points[points.length - 1];
+    if (this.sim.pause || this.sim.finished || (last && Math.hypot(x - last.x, y - last.y) > 100)) {
+      points.length = 0;
+      return;
+    }
+    const lifetime = 175;
+    while (points.length && now - points[0].time > lifetime) points.shift();
+    if (!points.length || x !== last.x || y !== last.y) points.push({ x, y, time: now });
+    for (let i = 1; i < points.length; i++) {
+      const from = points[i - 1], to = points[i];
+      const strength = 1 - (now - from.time) / lifetime;
+      const width = this.sim.ballRadius * strength;
+      this.trail.lineStyle(width, 0xfff4bd, 0.55 * strength);
+      this.trail.lineBetween(from.x, from.y, to.x, to.y);
+      this.trail.fillStyle(0xfff4bd, 0.55 * strength).fillCircle(from.x, from.y, width / 2);
+    }
   }
 
   private renderPowerups() {
@@ -289,47 +368,44 @@ export class Game extends Scene {
     const visibleIds = new Set(this.sim.powerups.map(item => item.id));
     for (const [id, sprite] of this.powerupSprites) {
       if (visibleIds.has(id)) continue;
-      sprite.icon.destroy(); sprite.label.destroy();
+      sprite.icon.destroy(); sprite.frame.destroy();
       this.powerupSprites.delete(id);
     }
     for (const item of this.sim.powerups) {
-      if (this.powerupSprites.has(item.id)) continue;
-      const display = POWERUP_DISPLAY[item.type];
-      const diameter = 2 * POWERUP_RULES.radius;
-      const icon = this.add.image(item.x, item.y, `powerup-${item.type}`).setDisplaySize(diameter, diameter);
-      const label = this.add.text(item.x, item.y + POWERUP_RULES.radius + 6, display.label, { fontFamily: ARCADE_FONT, fontSize: 11,
-        color: "#fffbea", backgroundColor: "#1b3028", padding: { x: 3, y: 1 } }).setOrigin(0.5, 0);
-      this.powerupSprites.set(item.id, { icon, label });
+      let sprite = this.powerupSprites.get(item.id);
+      const beneficial = POWERUP_DISPLAY[item.type].beneficial;
+      const color = beneficial === null ? "yellow" : beneficial ? "green" : "red";
+      if (!sprite) {
+        const diameter = 2 * POWERUP_RULES.radius;
+        const frame = this.add.image(item.x, item.y, `frame-${color}`).setDisplaySize(diameter, diameter);
+        const icon = this.add.image(item.x, item.y, `icon-${item.type}`).setDisplaySize(diameter, diameter);
+        sprite = { frame, icon };
+        this.powerupSprites.set(item.id, sprite);
+      }
+      sprite.frame.setPosition(item.x, item.y).setAngle(12 * Math.sin(this.time.now / 440 + item.id));
+      sprite.icon.setPosition(item.x, item.y);
     }
     const active = new Set<string>();
-    const order = [0, 0];
     let fieldSlot = 0;
     for (const effect of this.sim.effects) {
-      const key = `${effect.target}:${effectGroup(effect.type)}`;
+      const group = effectGroup(effect.type);
+      const fieldEffect = POWERUP_DISPLAY[effect.type].beneficial === null;
+      if (!fieldEffect && group !== "goal") continue;
+      const key = `${effect.target}:${group}`;
       active.add(key);
-      const display = POWERUP_DISPLAY[effect.type];
-      const activeColor = display.beneficial === null ? "#886007" : (display.activeHarmful ?? !display.beneficial) ? "#a02b27" : "#287537";
       let badge = this.effectBadges.get(key);
+      const texture = `powerup-${effect.type}`;
       if (!badge) {
-        badge = this.add.text(0, 0, "", { fontFamily: ARCADE_FONT, fontSize: 13,
-          color: "#fffbea", backgroundColor: activeColor,
-          padding: { x: 5, y: 3 } }).setOrigin(0.5);
+        badge = this.add.image(0, 0, texture).setDisplaySize(32, 32);
         this.effectBadges.set(key, badge);
       }
-      badge.setBackgroundColor(activeColor);
-      badge.setText(`${display.activeLabel ?? display.label} ${Math.ceil(effect.remainingTicks / 60)}s`);
-      if (display.beneficial === null) {
-        badge.setPosition(512, 64 + fieldSlot++ * 24);
+      badge.setTexture(texture).setAlpha(Math.min(1, 0.4 + effect.remainingTicks / 60));
+      if (fieldEffect) {
+        badge.setPosition(512, 64 + fieldSlot++ * 32);
         continue;
       }
-      const i = effect.target - 1;
-      const slot = order[i]++;
-      const isGoal = effectGroup(effect.type) === "goal";
-      const x = isGoal ? (i === 0 ? RULES.goalWidth / 2 : 1024 - RULES.goalWidth / 2)
-        : this.sim.players[i].position.x;
-      const y = isGoal ? this.sim.goalTop(effect.target) - 28 - slot * 24
-        : this.sim.players[i].position.y - RULES.playerRadius * this.sim.playerScales[i] - 22 - slot * 24;
-      badge.setPosition(Math.max(70, Math.min(954, x)), Math.max(46, y));
+      const x = effect.target === 1 ? RULES.goalWidth / 2 : 1024 - RULES.goalWidth / 2;
+      badge.setPosition(x, this.sim.goalTop(effect.target) - 28);
     }
     for (const [key, badge] of this.effectBadges) {
       if (active.has(key)) continue;

@@ -5,6 +5,9 @@ import { Peer } from "../client/src/game/peer";
 import { Simulation, emptyInput, type Snapshot } from "../client/src/game/simulation";
 
 test("dos Peer reales abren ambos canales y juegan aunque se apague la señalización", { timeout: 30_000 }, async (t) => {
+  // Son dos navegadores distintos. Node 24 comparte Web Locks en el proceso.
+  Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+  t.after(() => { Reflect.deleteProperty(navigator, "locks"); });
   const savedFetch = globalThis.fetch;
   const savedRtc = globalThis.RTCPeerConnection;
   const storage = new Map<string, string>();

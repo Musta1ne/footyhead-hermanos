@@ -27,6 +27,10 @@ const icons: Record<PowerupType, [file: string, height: number, angle?: number]>
 async function render() {
   const directory = "client/public/assets/powerups";
   await mkdir(directory, { recursive: true });
+  for (const color of ["green", "yellow", "red"]) {
+    await sharp(`art/powerups/frames/${color}.svg`)
+      .resize(144, 144).png().toFile(`${directory}/frame-${color}.png`);
+  }
   for (const type of POWERUP_TYPES) {
     const { beneficial } = POWERUP_DISPLAY[type];
     const color = beneficial === null ? "yellow" : beneficial ? "green" : "red";
@@ -38,6 +42,9 @@ async function render() {
     if (type === "dull-ball") source.modulate({ brightness: 0.7, saturation: 0 });
     if (type === "bouncy-ball") source.linear([0.8, 0.32, 0.94, 1], [32, 0, 15, 0]);
     const icon = await source.toBuffer();
+    await sharp({ create: { width: 144, height: 144, channels: 4, background: "transparent" } })
+      .composite([{ input: icon, gravity: "center" }])
+      .png().toFile(`${directory}/icon-${type}.png`);
     if (type === "bombs" || type === "streaker") {
       await sharp(icon).toFile(`${directory}/${type}-sprite.png`);
     }

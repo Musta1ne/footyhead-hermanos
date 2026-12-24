@@ -183,6 +183,7 @@ export class Simulation {
     this.bombed = [false, false];
   }
   lastTouch: Team | null = null;
+  onBallEvent?: (event: "bounce" | "kick" | "pickup" | "crossbar" | "whistle") => void;
   spawnClock = 0;
   nextPowerupId = 1;
   randomState: number;
@@ -215,8 +216,10 @@ export class Simulation {
     const type = this.effectFor(team, "jump");
     return RULES.jump * (type === "jump-up" ? POWERUP_RULES.jumpUp : type === "jump-down" ? POWERUP_RULES.jumpDown : 1);
   }
-  private frozen(team: Team) { return this.bombed[team - 1] || this.effectFor(team, "ice") !== undefined; }
-  private cannotKick(team: Team) { return this.frozen(team) || this.effectFor(team, "leg") !== undefined; }
+  isEncasedInIce(team: Team) { return this.effectFor(team, "ice") !== undefined; }
+  private frozen(team: Team) { return this.bombed[team - 1] || this.isEncasedInIce(team); }
+  hasInjuredLeg(team: Team) { return this.effectFor(team, "leg") !== undefined; }
+  private cannotKick(team: Team) { return this.frozen(team) || this.hasInjuredLeg(team); }
 
   private resolveTimedWinner() {
     if (this.finished || this.mode !== "timed" || this.remainingTicks !== 0 || this.score[0] === this.score[1]) return;
@@ -396,8 +399,10 @@ export class Simulation {
     const radius = this.ballRadius + POWERUP_RULES.radius;
     const remaining: Powerup[] = [];
     for (const item of this.powerups) {
-      if (Math.hypot(this.ball.position.x - item.x, this.ball.position.y - item.y) <= radius) this.grantPowerup(item.type, this.lastTouch);
-      else remaining.push(item);
+      if (Math.hypot(this.ball.position.x - item.x, this.ball.position.y - item.y) <= radius) {
+        this.grantPowerup(item.type, this.lastTouch);
+        this.onBallEvent?.("pickup");
+      } else remaining.push(item);
     }
     this.powerups = remaining;
   }
@@ -412,7 +417,10 @@ export class Simulation {
       this.inputs = [{ ...one }, { ...two }];
       this.pause--;
       this.resolveTimedWinner();
-      if (this.pause === 0 && !this.finished) this.serve();
+      if (this.pause === 0 && !this.finished) {
+        this.serve();
+        this.onBallEvent?.("whistle");
+      }
       return;
     }
     this.updateField();
@@ -575,9 +583,10 @@ export class Simulation {
     let vx = this.ball.velocity.x * damping;
     let vy = (this.ball.velocity.y + RULES.ballGravity * dt) * damping;
     x += vx * dt; y += vy * dt;
-    const contact = (nx: number, ny: number, depth: number, restitution: number, ux = 0, uy = 0) => {
+    const contact = (nx: number, ny: number, depth: number, restitution: number, sound: "bounce" | "crossbar" | "kick" | null, ux = 0, uy = 0) => {
       x += nx * (depth + 0.000001); y += ny * (depth + 0.000001);
       const relative = (vx - ux) * nx + (vy - uy) * ny;
+      if (sound && relative < (sound === "kick" ? -0.65 : -0.85)) this.onBallEvent?.(sound);
       if (relative < 0) {
         const impulse = -(1 + restitutionFor(restitution)) * relative;
         vx += impulse * nx; vy += impulse * ny;
@@ -598,6 +607,7 @@ export class Simulation {
       const bootVy = boot.velocity.y + boot.angularVelocity * lever.x;
       const relative = (vx - bootVx) * nx + (vy - bootVy) * ny;
       if (relative >= 0) return;
+      if (relative < -0.65) this.onBallEvent?.("kick");
       const leverNormal = lever.x * ny - lever.y * nx;
       const denominator = 1 + boot.inverseMass + leverNormal * leverNormal * boot.inverseInertia;
       const impulse = -(1 + restitutionFor(RULES.bootRestitution)) * relative / denominator;
@@ -616,14 +626,14 @@ export class Simulation {
       // Coincidencia exacta: normal estable, sin división por cero.
       const nx = distance > 0 ? dx / distance : i === 0 ? 1 : -1;
       const ny = distance > 0 ? dy / distance : 0;
-      contact(nx, ny, overlap, RULES.headRestitution, player.velocity.x, player.velocity.y);
+      contact(nx, ny, overlap, RULES.headRestitution, "kick", player.velocity.x, player.velocity.y);
     });
     if (this.streaker) {
       const { position, velocity } = this.streaker;
       const dx = x - position.x, dy = y - position.y, distance = Math.hypot(dx, dy);
       const overlap = radius + 20 * VISUAL_SCALE - distance;
       if (overlap > 0) contact(distance ? dx / distance : 0, distance ? dy / distance : -1,
-        overlap, RULES.headRestitution, velocity.x, velocity.y);
+        overlap, RULES.headRestitution, null, velocity.x, velocity.y);
     }
     // Las barras conservan su inclinación visual: círculo contra caja en su espacio local.
     for (const [index, cx, angle] of [[0, RULES.goalWidth / 2, 0.05], [1, 1024 - RULES.goalWidth / 2, -0.05]]) {
@@ -636,11 +646,11 @@ export class Simulation {
         // en este subpaso. Conservar la cara de entrada impide que la caja
         // la expulse por debajo y produzca un gol desde arriba.
         const depth = radius + 2.5 * VISUAL_SCALE - (dx * sin - dy * cos);
-        if (depth > 0) contact(sin, -cos, depth, RULES.wallRestitution);
+        if (depth > 0) contact(sin, -cos, depth, RULES.wallRestitution, "crossbar");
         continue;
       }
       const hit = circleBox(dx * cos + dy * sin, -dx * sin + dy * cos, radius, RULES.goalWidth / 2, 2.5 * VISUAL_SCALE);
-      if (hit) contact(hit.nx * cos - hit.ny * sin, hit.nx * sin + hit.ny * cos, hit.depth, RULES.wallRestitution);
+      if (hit) contact(hit.nx * cos - hit.ny * sin, hit.nx * sin + hit.ny * cos, hit.depth, RULES.wallRestitution, "crossbar");
     }
     for (const [start, end] of ARENA_SLOPES) {
       const sx = end.x - start.x, sy = end.y - start.y;
@@ -649,14 +659,14 @@ export class Simulation {
       if (along < 0 || along > 1) continue;
       const nx = sy / length, ny = -sx / length;
       const distance = (x - start.x) * nx + (y - start.y) * ny;
-      if (distance < radius) contact(nx, ny, radius - distance, RULES.wallRestitution);
+      if (distance < radius) contact(nx, ny, radius - distance, RULES.wallRestitution, "bounce");
     }
-    if (x < radius) contact(1, 0, radius - x, RULES.wallRestitution);
-    if (x > 1024 - radius) contact(-1, 0, x - (1024 - radius), RULES.wallRestitution);
-    if (y < radius) contact(0, 1, radius - y, RULES.wallRestitution);
+    if (x < radius) contact(1, 0, radius - x, RULES.wallRestitution, "bounce");
+    if (x > 1024 - radius) contact(-1, 0, x - (1024 - radius), RULES.wallRestitution, "bounce");
+    if (y < radius) contact(0, 1, radius - y, RULES.wallRestitution, "bounce");
     const onFloor = y >= PITCH_FLOOR_Y - radius;
     if (onFloor) {
-      contact(0, -1, y - (PITCH_FLOOR_Y - radius), RULES.ballRestitution);
+      contact(0, -1, y - (PITCH_FLOOR_Y - radius), RULES.ballRestitution, "bounce");
       if (Math.abs(vy) < RULES.ballGravity * dt) vy = 0;
     }
     const rolling = onFloor

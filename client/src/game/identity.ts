@@ -17,7 +17,11 @@ export function roomIdentity(pin: string) {
     const record = JSON.parse(read("localStorage", key) || "null");
     if (record?.expires > Date.now() && /^[a-f0-9]{32}$/.test(record.token)) saved = record.token;
   } catch { /* Ignorar un registro antiguo o dañado. */ }
-  const token = saved || read("sessionStorage", key) || crypto.randomUUID().replaceAll("-", "");
+  // En una IP local por HTTP el navegador no ofrece randomUUID.
+  const token = saved || read("sessionStorage", key) || Array.from(
+    crypto.getRandomValues(new Uint8Array(16)),
+    byte => byte.toString(16).padStart(2, "0"),
+  ).join("");
   rememberRoom(pin, token);
   return token;
 }

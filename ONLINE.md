@@ -10,6 +10,8 @@ Si la conexión directa no funciona, la partida no comienza y el juego pide crea
 
 El canal `game` no ordena ni retransmite paquetes. Si tiene datos pendientes de envío, descarta el siguiente estado para no acumular una cola de fotogramas viejos. El canal `control` es fiable para pausa, ping, resultado y revancha. El ping mide ida y vuelta entre jugadores; antes de recibirlo aparece “midiendo…”. La física oficial corre en el creador y el invitado predice su movimiento. No se promete un ping determinado ni se confunde una medición local con las dos casas.
 
+Cuando llegan varios estados antes de dibujar un cuadro, el invitado usa el más reciente y descarta los anteriores. Para corregir su predicción, repite como máximo los últimos 12 pasos de controles sin confirmar (200 ms). Esto limita el trabajo de física durante una ráfaga. Si la demora supera ese margen, todavía pueden verse correcciones de posición. El ping entre las casas sigue dependiendo de la red.
+
 ## Salas y pestañas
 
 El creador recibe una credencial que nunca se incluye en el enlace compartido. Se conserva en el navegador, también entre pestañas (localStorage con vigencia de 24 horas, respaldo en sessionStorage). No se traslada a otro navegador, perfil o ventana privada. Las pestañas con Web Locks evitan abrir dos conexiones simultáneas de la misma sala: muestran un aviso antes de sobrescribir la oferta. Si el navegador bloquea ambos almacenamientos, se informa el problema en lugar de perder silenciosamente el rol del creador.

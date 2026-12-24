@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Peer } from "../client/src/game/peer";
 
-test("si WebRTC falla, informa el error sin enviar la partida por HTTPS", { timeout: 10_000 }, async () => {
+test("si WebRTC falla, informa el error sin enviar la partida por HTTPS", { timeout: 10_000 }, async (t) => {
+  // Son dos navegadores distintos. Node 24 comparte Web Locks en el proceso.
+  Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+  t.after(() => { Reflect.deleteProperty(navigator, "locks"); });
   const originalFetch = globalThis.fetch, originalRTC = globalThis.RTCPeerConnection;
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   const storage = new Map<string, string>([["room:TEST", "1".repeat(32)]]);

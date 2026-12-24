@@ -31,6 +31,8 @@ export class Preloader extends Scene {
     this.load.image("football", "/images/1.png");
     this.load.image("ground", "/images/2.png");
     this.load.image("goal", "/images/11.png");
+    this.load.image("bandaged-foot", "images/bandaged-foot.png");
+    this.load.image("ice-cube", "images/ice-cube.png");
     this.load.image("boot-1", "/images/20.png");
     this.load.image("boot-2", "/images/22.png");
     this.load.image("sprite-1", "/images/100.png");
@@ -39,11 +41,15 @@ export class Preloader extends Scene {
     this.load.image("streaker-sprite", "powerups/streaker-sprite.png");
     for (const type of POWERUP_TYPES) {
       this.load.image(`powerup-${type}`, `powerups/${type}.png`);
+      this.load.image(`icon-${type}`, `powerups/icon-${type}.png`);
+    }
+    for (const color of ["green", "yellow", "red"]) {
+      this.load.image(`frame-${color}`, `powerups/frame-${color}.png`);
     }
 
-    this.load.audio("ball-touch", "/sounds/5_KickSound.mp3");
-    this.load.audio("jump", "/sounds/6_JumpSound.mp3");
-    this.load.audio("die", "/sounds/8_DieSound.mp3");
+    for (const sound of ["bounce", "kick", "pickup", "goal", "crossbar", "whistle"]) {
+      this.load.audio(sound, `sounds/${sound}.wav`);
+    }
 
     this.load.json("shapes", "/json/shapes.json");
   }
